@@ -1,5 +1,5 @@
 @echo off
-rem Installs or updates the Un-Ninja Bank Discord companion. Needs Python 3.8+ from https://www.python.org/downloads/
+rem Installs or updates the GuildHold Discord companion. Needs Python 3.8+ from https://www.python.org/downloads/
 cd /d "%~dp0"
 where py >nul 2>nul
 if %errorlevel%==0 (

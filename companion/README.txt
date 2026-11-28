@@ -1,18 +1,18 @@
-Un-Ninja Bank - Discord companion
+GuildHold - Discord companion
 =================================
 
 Posts your guild bank to Discord every time you log out or /reload in WoW: one message per bank
 character, a goals message, a message per item request and thank-yous for donations. Several officers
 can run it at once; they all edit the same Discord messages.
 
-On Windows, the easy way is "Un-Ninja Bank Companion Setup.exe" from the same GitHub release: it
+On Windows, the easy way is "GuildHold Companion Setup.exe" from the same GitHub release: it
 needs nothing else (if Windows says it "protected your PC", click More info > Run anyway). This zip is
 for Macs, Linux, and Windows PCs that have Python.
 
 What you need
   - Python 3.8 or newer: https://www.python.org/downloads/
     (Windows: tick "Add python.exe to PATH" in the installer.)
-  - An invite code from the officer who set up your guild's companion. It starts with UNB1:.
+  - An invite code from the officer who set up your guild's companion. It starts with GBT1:.
     Keep it private: anyone who has it can post in the bank's Discord channels.
 
 Install, or update to a newer version

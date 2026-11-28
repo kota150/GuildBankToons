@@ -29,9 +29,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          mkdir -p "UnNinjaBank-Companion"
+          mkdir -p "GuildHold-Companion"
           cp companion/guildbanktoons_discord.py companion/install.py companion/guildbanktoons.example.json \
              "companion/Install on Windows.bat" "companion/Install on Mac.command" companion/install-linux.sh \
-             companion/README.txt UnNinjaBank-Companion/
-          zip -r UnNinjaBank-Companion.zip UnNinjaBank-Companion
-          gh release upload "$GITHUB_REF_NAME" UnNinjaBank-Companion.zip --clobber
+             companion/README.txt GuildHold-Companion/
+          zip -r GuildHold-Companion.zip GuildHold-Companion
+          gh release upload "$GITHUB_REF_NAME" GuildHold-Companion.zip --clobber

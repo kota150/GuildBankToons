@@ -127,7 +127,7 @@ def config(d, **kw):
 
 
 def visible():
-    return {mid: m for mid, m in messages.items() if not any(a["filename"] == "un-ninja-bank-sync.json" for a in m["attachments"])}
+    return {mid: m for mid, m in messages.items() if not any(a["filename"] == "guildbanktoons-sync.json" for a in m["attachments"])}
 
 
 def shared():
@@ -141,7 +141,7 @@ sv_a = write(a, saved(100, 5000, "open", 100))
 r = run(a, sv=sv_a)
 check("first PC posts the bank and the request", r.returncode == 0 and len(visible()) == 2)
 inv = run(a, "--invite")
-code = re.search(r"UNB1:\S+", inv.stdout)
+code = re.search(r"GBT1:\S+", inv.stdout)
 check("--invite posts a sync message and prints a code", inv.returncode == 0 and code and shared() is not None)
 check("the sync message is saved in the first PC's settings", json.load(open(os.path.join(a, "guildbanktoons.json"))).get("sync_message"))
 check("the sync message starts with what the first PC already posted", "r1" in (shared() or {}).get("requests", {}))
@@ -206,7 +206,7 @@ import sys, builtins
 sys.path.insert(0, {ROOT!r})
 sys.argv = ["install.py"]
 import install
-install.TARGET = {os.path.join(home, "UnNinjaBank")!r}
+install.TARGET = {os.path.join(home, "GuildBankToons")!r}
 install.CONFIG = install.TARGET + "/guildbanktoons.json"; install.PID = install.TARGET + "/.pid"
 install.STARTUP = {os.path.join(home, "startup", "x")!r}
 install.wow_folders = lambda: [{wow!r}]
@@ -214,10 +214,10 @@ install.start_at_login = lambda: "Pretend autostart."
 install.install()
 """
 r = subprocess.run([sys.executable, "-c", script], input=code.group(0) + "\n", capture_output=True, text=True, timeout=60)
-cfg = os.path.join(home, "UnNinjaBank", "guildbanktoons.json")
+cfg = os.path.join(home, "GuildBankToons", "guildbanktoons.json")
 installed = json.load(open(cfg)) if os.path.exists(cfg) else {}
 check("installer sets up a PC from an invite and finds the saved file", r.returncode == 0 and installed.get("webhook") == HOOK
-      and installed.get("savedvars", "").endswith("GuildBankToons.lua") and os.path.exists(os.path.join(home, "UnNinjaBank", "guildbanktoons_discord.py")))
+      and installed.get("savedvars", "").endswith("GuildBankToons.lua") and os.path.exists(os.path.join(home, "GuildBankToons", "guildbanktoons_discord.py")))
 r2 = subprocess.run([sys.executable, "-c", script], input="\n\n", capture_output=True, text=True, timeout=60)
 check("running the installer again updates it and keeps the settings", r2.returncode == 0 and json.load(open(cfg)) == installed)
 if r.returncode or r2.returncode: print(r.stdout[-1500:], r.stderr[-1500:], r2.stdout[-800:], r2.stderr[-800:])

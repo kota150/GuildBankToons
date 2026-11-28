@@ -1,10 +1,10 @@
-# Un-Ninja Bank
+# GuildHold
 
-**Your guild bank character's bags, bank and gold, visible to the whole guild, even while it's offline.** Un-Ninja Bank (formerly *Forever - Guild Bank Toons*) shares the bank character's contents over guild addon chat. Every guildmate running it keeps a copy and passes it on, so anyone online can show it to anyone else. A companion script posts the same contents to Discord.
+**Your guild bank character's bags, bank and gold, visible to the whole guild, even while it's offline.** GuildHold (formerly *Un-Ninja Bank* and *Forever - Guild Bank Toons*) shares the bank character's contents over guild addon chat. Every guildmate running it keeps a copy and passes it on, so anyone online can show it to anyone else. A companion script posts the same contents to Discord.
 
 Built for **WoW Forever**. It also loads on Classic Era and retail, but Forever is what it's designed and tested around.
 
-**Download:** [Un-Ninja Bank on CurseForge](https://www.curseforge.com/wow/addons/un-ninja-bank-guild-bank-sharing). Pairs with [GuildForge](https://www.curseforge.com/wow/addons/guild-forge-guild-profession-tracker), the guild profession tracker, for craft orders straight from the guild bank.
+**Download:** [GuildHold on CurseForge](https://www.curseforge.com/wow/addons/un-ninja-bank-guild-bank-sharing). Pairs with [GuildForge](https://www.curseforge.com/wow/addons/guild-forge-guild-profession-tracker), the guild profession tracker, for craft orders straight from the guild bank.
 
 > **On WoW Forever, guild management stays in the game's hands.** Forever doesn't let anyone promote or demote members or set notes, and the addon doesn't try to work around that. It never changes ranks, notes or the guild info. Bank toons are set on the addon's **Guild** tab, and who counts as an officer comes from the ranks guild members already have.
 
@@ -157,8 +157,8 @@ Any guildmate who runs the addon has a copy, so the script doesn't have to run o
    ```
    This posts a small **sync message** in the channel, with a file attached that lists which Discord message is which bank, request and thank-you. Leave it there. Every companion reads it before posting and writes it back after, so nothing gets posted twice, and an older save on one PC doesn't overwrite a newer one. The code holds your webhook URLs, so send it privately.
 2. Each officer installs it from the [latest GitHub release](https://github.com/kota150/GuildBankToons/releases/latest) and pastes the code:
-   - **Windows:** download and run **Un-Ninja Bank Companion Setup.exe**. Nothing else is needed. Windows may say it "protected your PC", because the program isn't signed: click *More info* → *Run anyway*. It adds *Make an invite code* and *Companion log* to the Start menu, and it's removed like any program in Settings → Apps.
-   - **Mac or Linux** (or Windows with Python): download **UnNinjaBank-Companion.zip**, unzip it, and double-click *Install on Mac.command* (or run `install-linux.sh`, or *Install on Windows.bat*). This needs [Python 3.8+](https://www.python.org/downloads/).
+   - **Windows:** download and run **GuildHold Companion Setup.exe**. Nothing else is needed. Windows may say it "protected your PC", because the program isn't signed: click *More info* → *Run anyway*. It adds *Make an invite code* and *Companion log* to the Start menu, and it's removed like any program in Settings → Apps.
+   - **Mac or Linux** (or Windows with Python): download **GuildHold-Companion.zip**, unzip it, and double-click *Install on Mac.command* (or run `install-linux.sh`, or *Install on Windows.bat*). This needs [Python 3.8+](https://www.python.org/downloads/).
 
    The installer finds WoW's saved file (or asks which WoW account to read), runs the companion in the background, and starts it again at login. To update, they run a newer installer; it keeps their settings. `install.py --uninstall` removes it.
 
@@ -181,11 +181,11 @@ The script finds `World of Warcraft/_forever_/WTF/Account/*/SavedVariables/Guild
 
 Install it from **[CurseForge](https://www.curseforge.com/wow/addons/un-ninja-bank-guild-bank-sharing)** (the CurseForge app picks the right version for WoW Forever, Classic Era or Retail), or by hand:
 
-1. Copy the `GuildBankToons` folder into your AddOns folder (the folder keeps that short name; the game lists it as *Un-Ninja Bank*):
+1. Copy the `GuildBankToons` folder into your AddOns folder (the folder keeps that short name; the game lists it as *GuildHold*):
    - **WoW Forever**: `World of Warcraft/_forever_/Interface/AddOns/GuildBankToons`
    - Classic Era: `World of Warcraft/_classic_era_/Interface/AddOns/GuildBankToons`
    - Retail: `World of Warcraft/_retail_/Interface/AddOns/GuildBankToons`
-2. Restart the game (or `/reload`) and enable *Un-Ninja Bank* on the character select AddOns screen.
+2. Restart the game (or `/reload`) and enable *GuildHold* on the character select AddOns screen.
 
 ## Compatibility
 

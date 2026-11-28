@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Installs (or updates) the Un-Ninja Bank Discord companion on this PC and starts it whenever you log in.
+"""Installs (or updates) the GuildHold Discord companion on this PC and starts it whenever you log in.
 
     python3 install.py              # install, or update an earlier install (keeps its settings)
     python3 install.py --uninstall  # stop it and remove it
 
-On Windows run "Un-Ninja Bank Companion Setup.exe" (this file and the companion built with PyInstaller, so no
+On Windows run "GuildHold Companion Setup.exe" (this file and the companion built with PyInstaller, so no
 Python is needed), or double-click "Install on Windows.bat" if you have Python. On a Mac double-click
 "Install on Mac.command", on Linux run install-linux.sh.
 Paste the invite code an officer gave you (they get one with `guildbanktoons_discord.py --invite`), or set up a
@@ -26,27 +26,30 @@ if not FROZEN and sys.version_info < (3, 8):
 
 HERE = getattr(sys, "_MEIPASS", None) or os.path.dirname(os.path.abspath(__file__))
 SCRIPT = "guildbanktoons_discord.py"
-EXE = "UnNinjaBankCompanion.exe"  # the companion on its own, bundled inside the setup .exe
-SETUP_EXE = "Un-Ninja Bank Companion Setup.exe"
-UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\UnNinjaBankCompanion"
-NAME = "Un-Ninja Bank companion"
-SERVICE = "un-ninja-bank-companion"
-LABEL = "com.unninjabank.companion"
+# The name people see; tools/rename.py changes it. Everything else here is an ID that stays the same through a
+# rename, so a newer installer still finds, stops and updates an older install.
+APP_NAME = "GuildHold"
+NAME = f"{APP_NAME} companion"
+EXE = "GuildBankToonsCompanion.exe"  # the companion on its own, bundled inside the setup .exe
+SETUP_EXE = "GuildBankToonsSetup.exe"  # the copy of the setup kept for Settings > Apps > Uninstall
+UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\GuildBankToonsCompanion"
+SERVICE = "guildbanktoons-companion"
+LABEL = "com.guildbanktoons.companion"
 HOME = os.path.expanduser("~")
 
 if sys.platform == "win32":
-    TARGET = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.join(HOME, "AppData", "Local"), "UnNinjaBank")
+    TARGET = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.join(HOME, "AppData", "Local"), "GuildBankToons")
     STARTUP = os.path.join(os.environ.get("APPDATA") or "", "Microsoft", "Windows", "Start Menu", "Programs", "Startup",
                            f"{NAME}.vbs")
 elif sys.platform == "darwin":
-    TARGET = os.path.join(HOME, "Library", "Application Support", "UnNinjaBank")
+    TARGET = os.path.join(HOME, "Library", "Application Support", "GuildBankToons")
     STARTUP = os.path.join(HOME, "Library", "LaunchAgents", f"{LABEL}.plist")
 else:
-    TARGET = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.join(HOME, ".local", "share"), "un-ninja-bank")
+    TARGET = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.join(HOME, ".local", "share"), "guildbanktoons")
     STARTUP = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "systemd", "user",
                            f"{SERVICE}.service")
 CONFIG = os.path.join(TARGET, "guildbanktoons.json")
-MENU = os.path.join(os.environ.get("APPDATA") or "", "Microsoft", "Windows", "Start Menu", "Programs", "Un-Ninja Bank")
+MENU = os.path.join(os.environ.get("APPDATA") or "", "Microsoft", "Windows", "Start Menu", "Programs", APP_NAME)
 LOG = os.path.join(TARGET, "companion.log")
 PID = os.path.join(TARGET, ".guildbanktoons.pid")
 
@@ -108,7 +111,7 @@ def pick_saved_file(current):
                 return found[int(choice) - 1], ""
             continue
         print("Couldn't find the addon's saved file. WoW writes it the first time you log out or /reload with")
-        print("Un-Ninja Bank turned on.")
+        print(f"{APP_NAME} turned on.")
         folder = ask("Paste your World of Warcraft folder (the one with _forever_ in it), or press Enter to skip").strip('"')
         if not folder:
             print("Skipped. The companion will start posting once WoW has saved the file.")
@@ -128,7 +131,7 @@ def get_settings(old):
     import guildbanktoons_discord as companion
     if old.get("webhook") and yes("Keep the Discord settings from your last install?"):
         return {k: old[k] for k in companion.INVITE_KEYS if k in old}
-    print("Paste the invite code an officer gave you (it starts with UNB1:).")
+    print(f"Paste the invite code an officer gave you (it starts with {companion.INVITE_PREFIX}).")
     print("Setting up the first PC for your guild? Press Enter to paste a webhook URL instead.")
     while True:
         code = ask("Invite code")
@@ -245,7 +248,17 @@ WantedBy=default.target
 
 def windows_extras():
     """Start menu entries, and an entry in Settings > Apps so it can be removed like any program."""
+    # After a rename the Start menu folder has a new name: remove the old one.
+    marker = os.path.join(TARGET, ".startmenu")
+    try:
+        old_menu = open(marker, encoding="utf-8").read().strip()
+        if old_menu and os.path.abspath(old_menu) != os.path.abspath(MENU):
+            shutil.rmtree(old_menu, ignore_errors=True)
+    except OSError:
+        pass
     os.makedirs(MENU, exist_ok=True)
+    with open(marker, "w", encoding="utf-8") as f:
+        f.write(MENU)
     run = " ".join(f'"{a}"' for a in companion_command())
     with open(os.path.join(MENU, "Make an invite code.bat"), "w", encoding="utf-8") as f:
         f.write(f'@echo off\r\ncd /d "{TARGET}"\r\n{run} --invite\r\npause\r\n')
@@ -258,7 +271,7 @@ def windows_extras():
         f.write(f'@echo off\r\n"{setup}" --uninstall\r\n')
     import winreg
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, UNINSTALL_KEY) as key:
-        for name, value in (("DisplayName", NAME), ("Publisher", "Un-Ninja Bank"), ("InstallLocation", TARGET),
+        for name, value in (("DisplayName", NAME), ("Publisher", APP_NAME), ("InstallLocation", TARGET),
                             ("DisplayIcon", os.path.join(TARGET, EXE)), ("UninstallString", f'"{setup}" --uninstall'),
                             ("DisplayVersion", companion_version())):
             winreg.SetValueEx(key, name, 0, winreg.REG_SZ, value)
@@ -354,7 +367,7 @@ def install():
         subprocess.run(companion_command() + ["--invite"], cwd=TARGET)
         start_at_login()
     elif sys.platform == "win32":
-        print('Start menu > Un-Ninja Bank > "Make an invite code" gives you a code for other officers.')
+        print(f'Start menu > {APP_NAME} > "Make an invite code" gives you a code for other officers.')
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Un-Ninja Bank (formerly Forever - Guild Bank Toons) Discord companion.
+"""GuildHold (formerly Un-Ninja Bank and Forever - Guild Bank Toons) Discord companion.
 
 Reads the addon's SavedVariables (GuildBankToons.lua) file (written when you log out or /reload) and keeps one Discord
 message per guild bank character up to date through a webhook. New item requests get their own message
@@ -39,15 +39,18 @@ import urllib.error
 import urllib.request
 
 VERSION = "1.0.8"
+# The name people see. IDs below (the sync file, the invite prefix, file names) don't use it, so a rename
+# (tools/rename.py) doesn't break PCs that are already set up.
+APP_NAME = "GuildHold"
 # Settings and state sit next to the script, or next to the .exe when it's built for Windows.
 HERE = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
 CONFIG_PATH = os.path.join(HERE, "guildbanktoons.json")
 STATE_PATH = os.path.join(HERE, ".guildbanktoons_state.json")
 PID_PATH = os.path.join(HERE, ".guildbanktoons.pid")
-SYNC_FILE = "un-ninja-bank-sync.json"
-SYNC_TEXT = ("🔄 Un-Ninja Bank companion sync. Please leave this message here: the companions on officers' PCs keep "
+SYNC_FILE = "guildbanktoons-sync.json"
+SYNC_TEXT = (f"🔄 {APP_NAME} companion sync. Please leave this message here: the companions on officers' PCs keep "
              "track of the bank's Discord messages in it, so they all edit the same ones.")
-INVITE_PREFIX = "UNB1:"
+INVITE_PREFIX = "GBT1:"
 # What an invite code carries: the Discord side only. Each PC finds its own WoW folder.
 INVITE_KEYS = ["webhook", "requests_webhook", "donations_webhook", "summary_webhook", "sync_webhook", "sync_message",
                "guild", "link_base", "ping_role", "approval_ping", "no_requests", "no_donations", "no_summary"]
@@ -289,7 +292,7 @@ def build_message(guild_name, snap, names, link_base, reserved=None, title=None)
     owner = snap.get("owner", "?")
     stamp = int(snap.get("stamp") or 0)
     bank_stamp = int(snap.get("bankStamp") or 0)
-    footer = "Un-Ninja Bank snapshot" + (f" via {snap['via']}" if snap.get("via") else " from the bank character")
+    footer = f"{APP_NAME} snapshot" + (f" via {snap['via']}" if snap.get("via") else " from the bank character")
     summary = {
         "title": f"🏦 {title or short(owner)}" + (f" ({short(owner)})" if title and title != short(owner) else ""),
         "description": f"**Gold:** {money(snap.get('gold'))}\n**Guild:** {guild_name}"
@@ -625,7 +628,7 @@ def export_csv(data, folder, guild_filter=None):
 
 def multipart(payload, filename, data):
     """payload_json plus one file, the way Discord takes attachments."""
-    boundary = "unninjabank" + os.urandom(8).hex()
+    boundary = "guildbanktoons" + os.urandom(8).hex()
     body = (f'--{boundary}\r\nContent-Disposition: form-data; name="payload_json"\r\n'
             f'Content-Type: application/json\r\n\r\n').encode() + json.dumps(payload).encode() + b"\r\n"
     body += (f'--{boundary}\r\nContent-Disposition: form-data; name="files[0]"; filename="{filename}"\r\n'
@@ -924,7 +927,7 @@ def invite_code(settings):
 def read_invite(code):
     code = re.sub(r"\s", "", code or "")
     if not code.startswith(INVITE_PREFIX):
-        raise ValueError("That isn't an Un-Ninja Bank invite code (they start with UNB1:).")
+        raise ValueError(f"That isn't an {APP_NAME} invite code (they start with {INVITE_PREFIX}).")
     body = code[len(INVITE_PREFIX):]
     try:
         settings = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
@@ -974,7 +977,7 @@ def main():
         if stream is not None and hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
     config = load_json(CONFIG_PATH, {})
-    p = argparse.ArgumentParser(description="Post Un-Ninja Bank contents to Discord.")
+    p = argparse.ArgumentParser(description=f"Post {APP_NAME} contents to Discord.")
     p.add_argument("--webhook", default=os.environ.get("GUILDBANKTOONS_WEBHOOK") or config.get("webhook"))
     p.add_argument("--savedvars", default=config.get("savedvars"), help="path to SavedVariables/GuildBankToons.lua")
     p.add_argument("--wow-dir", default=config.get("wow_dir"), help="World of Warcraft install folder")

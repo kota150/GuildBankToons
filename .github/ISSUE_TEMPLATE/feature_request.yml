@@ -1,5 +1,5 @@
 name: Feature idea
-description: Suggest something new for Guild Bank Toons
+description: Suggest something new for GuildHold
 labels: ["enhancement"]
 body:
   - type: textarea

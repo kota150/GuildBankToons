@@ -1,4 +1,4 @@
--- Un-Ninja Bank (folder GuildBankToons; formerly Forever - Guild Bank Toons) - built for WoW: Forever; also loads on Classic Era and retail. Shares the bags, bank and gold of the guild's bank characters
+-- GuildHold (folder GuildBankToons; formerly Un-Ninja Bank and Forever - Guild Bank Toons) - built for WoW: Forever; also loads on Classic Era and retail. Shares the bags, bank and gold of the guild's bank characters
 -- over guild addon chat. Every guildmate keeps a copy and passes it on, so the bank stays browsable while
 -- the bank character is offline. The SavedVariables file doubles as the export for the Discord companion.
 -- Look the addon up by the folder WoW loaded it from: the modern lookup errors on an unknown name.
@@ -13,6 +13,9 @@ if type(VERSION)~='string' or VERSION:find('@',1,true) then VERSION='dev' end
 VERSION=VERSION:gsub('^v','')
 -- Helper functions live in one table: WoW's Lua allows at most 200 locals at the top of a file.
 local GV={}
+-- The name players see. Only this, the TOC titles and the docs change in a rename (tools/rename.py): the folder,
+-- SavedVariables, the GBTOONS message prefix, /gbt and the broker name stay, so installs and settings carry over.
+GV.NAME='GuildHold'
 -- Other addons (and the tests) can reach the addon's functions here.
 GuildBankToons=GV
 -- Hidden guild addon-message channel.
@@ -51,7 +54,7 @@ local InsertChatLink=(ChatFrameUtil and ChatFrameUtil.InsertLink) or ChatEdit_In
 local function settings() return db and db.settings or {} end
 local function log(s,always)
   if not always and settings().quiet then return end
-  print('|cffd8aa55Un-Ninja Bank:|r '..tostring(s))
+  print('|cffd8aa55'..GV.NAME..':|r '..tostring(s))
 end
 -- Server time, so stamps from different players' machines compare fairly.
 local function now() return (GetServerTime and GetServerTime()) or (time and time()) or 0 end
@@ -2435,7 +2438,7 @@ function GV.startDonation(bank,copper,note)
   if SendMailNameEditBox then SendMailNameEditBox:SetText(displayName(bank)) end
   if SendMailSubjectEditBox then SendMailSubjectEditBox:SetText(DONATION_SUBJECT..' #'..donating.ref) end
   local body=mailBodyBox()
-  if body then body:SetText((donating.note~='' and (donating.note..'\n\n') or '')..'Sent with Un-Ninja Bank.') end
+  if body then body:SetText((donating.note~='' and (donating.note..'\n\n') or '')..'Sent with '..GV.NAME..'.') end
   if copper and copper>0 then
     if MoneyInputFrame_SetCopper and SendMailMoney then MoneyInputFrame_SetCopper(SendMailMoney,copper)
     elseif SetSendMailMoney then SetSendMailMoney(copper) end
@@ -4182,7 +4185,7 @@ function GV.buildWindow()
   table.insert(UISpecialFrames,'GuildBankToonsFrame')
   local title=f.TitleText or label(f,'GameFontHighlight','CENTER')
   if not f.TitleText then title:SetPoint('TOP',0,-6) end
-  title:SetText('Un-Ninja Bank')
+  title:SetText(GV.NAME)
   local grip=CreateFrame('Button',nil,f)
   grip:SetSize(16,16); grip:SetPoint('BOTTOMRIGHT',-4,4); grip:SetFrameLevel((f:GetFrameLevel() or 0)+10)
   grip:SetNormalTexture('Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up')
@@ -4269,10 +4272,10 @@ end
 -- up with everyone else's and works with button-collector and minimap-skin addons. Otherwise it's our own
 -- button, drawn with LibDBIcon's ring and sizes and following the minimap's shape the way it does.
 -- Keeps the old name: LibDBIcon and display addons remember the button's place by it.
-local BROKER_NAME='Guild Bank Toons'
+local BROKER_NAME='Guild Bank Toons'  -- an ID (minimap button positions are saved under it): keep it in a rename
 local function dbIcon() return ui.broker and LibStub and LibStub('LibDBIcon-1.0',true) end
 function GV.minimapTooltip(tooltip)
-  tooltip:AddLine('Un-Ninja Bank')
+  tooltip:AddLine(GV.NAME)
   local open=GV.guild() and GV.activeRequestCount() or 0
   if open>0 then tooltip:AddLine(open..' active request'..(open==1 and '' or 's'),1,1,1) end
   if GV.guild() and #GV.bankList()>0 then tooltip:AddLine('Guild bank gold: '..GV.money(GV.currentGold('*')),1,1,1) end
@@ -4368,7 +4371,7 @@ end
 -- A page under the game's Options > AddOns that opens the Settings tab.
 function GV.registerOptions()
   local panel=CreateFrame('Frame')
-  panel.name='Un-Ninja Bank'
+  panel.name=GV.NAME
   local title=label(panel,'GameFontNormalLarge'); title:SetPoint('TOPLEFT',16,-16); title:SetText(panel.name)
   local text=label(panel,'GameFontHighlight','LEFT',true); text:SetPoint('TOPLEFT',16,-46); text:SetPoint('RIGHT',-16,0)
   text:SetText('All of the addon\'s settings are on the Settings tab of its window. The guild master manages bank toons on the Guild Master tab.')
@@ -4434,7 +4437,7 @@ function GV.debugLines()
   local count=0
   for _ in pairs(roster) do count=count+1 end
   local lines={
-    string.format('Un-Ninja Bank v%s on %s (interface %s)',VERSION,GV.forever and 'WoW Forever' or 'not Forever',tostring(iface)),
+    string.format('%s v%s on %s (interface %s)',GV.NAME,VERSION,GV.forever and 'WoW Forever' or 'not Forever',tostring(iface)),
     string.format('you: %s  (id %s; UnitName gives %s / %s; name %s)',key(),tostring(me),tostring(first),tostring(second),nameConfirmed and 'confirmed' or 'not confirmed yet'),
     string.format('guild: %s; roster: %d members read; you %s',tostring((guildKey())),count,
       member and ('found, rank '..tostring(member.rank)..(GV.isOfficer(me) and ' (officer)' or '')) or 'NOT FOUND in the roster'),
