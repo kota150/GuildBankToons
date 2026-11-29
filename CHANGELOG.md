@@ -6,6 +6,7 @@ All notable changes to GuildHold (formerly Un-Ninja Bank and Guild Bank Toons) a
 
 ### Fixed
 - **Fewer "The number of messages that can be sent is limited" warnings.** The game limits all addon messages a character sends, not each addon's, so this addon now shares one send budget with Village Command and GuildForge. When guildmates log in, all three reply in turn, instead of all at once, and the game no longer has to refuse any.
+- **Discord companion:** setting `requests_webhook` (or pointing it at another channel) moves open and approved requests to that channel the next time the companion runs. A request already in that channel is edited in place, and the others are reposted there and removed from the old channel, without announcing an approval twice. Finished ones stay where they were.
 
 ## [1.0.8] - 2026-11-28
 

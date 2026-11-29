@@ -661,6 +661,12 @@ def publish(webhook, message_id, payload):
     return request("POST", f"{base}?wait=true", payload)["id"]
 
 
+def hook_id(webhook):
+    """The webhook's ID from its URL (not the secret token), to tell which channel a message was posted in."""
+    found = re.search(r"/webhooks/(\d+)/", webhook or "")
+    return found.group(1) if found else (webhook or "")
+
+
 def delete_message(webhook, message_id):
     try:
         request("DELETE", f"{webhook.split('?')[0].rstrip('/')}/messages/{message_id}")
@@ -802,9 +808,11 @@ def run_once(args, state, path=None):
             state.update(remote)
     touched = {}  # state key -> (posted a new message?, webhook, previous message) for everything this run changed
 
-    def post(key, webhook, message_id, payload):
+    def post(key, webhook, message_id, payload, replaces=None):
+        # replaces: the message this one takes the place of (moved to another channel), so the merge doesn't
+        # mistake the move for another PC posting the same thing.
         new = publish(webhook, message_id, payload)
-        touched[key] = (new != message_id, webhook, message_id)
+        touched[key] = (new != message_id, webhook, replaces or message_id)
         return new
 
     names = data.get("items") or {}
@@ -877,27 +885,45 @@ def run_once(args, state, path=None):
             continue
         posted = state.setdefault("requests", {})
         requests = sorted((guild.get("requests") or {}).items(), key=lambda kv: kv[1].get("updated") or 0)
+        webhook = args.requests_webhook or args.webhook
         for request_id, req in requests:
             seen, status = posted.get(request_id), req.get("status")
+            # Requests posted before requests_webhook was set (or changed) are in another channel: move the ones
+            # still open or approved, so they're all in the requests channel and the old one has no stale copies.
+            was_in = (seen or {}).get("hook") or hook_id(args.webhook)
+            moving = bool(seen and seen.get("message") and was_in != hook_id(webhook) and seen.get("status") not in FINAL)
             # Finished before this PC ever saw it: nothing to ping about.
-            if not args.force and ((seen is None and status in FINAL) or (seen and seen.get("status") == status)):
+            if not args.force and not moving and ((seen is None and status in FINAL) or (seen and seen.get("status") == status)):
                 continue
             # Another PC already posted a later step (requests only move forward).
             if not args.force and seen and (STAGE.get(status, 0) < STAGE.get(seen.get("status"), 0)
                                             or int(req.get("updated") or 0) < int(seen.get("updated") or 0)):
                 continue
-            webhook = args.requests_webhook or args.webhook
             payloads = [build_request_message(req, names, args.link_base, args.ping_role)]
-            if status == "approved":
+            if status == "approved" and seen and seen.get("status") == "approved":
+                pass  # only moving it: the approval was already announced
+            elif status == "approved":
                 payloads.append(build_approval_ping(req, names, args.link_base, args.approval_ping))
             if args.dry_run:
                 for payload in payloads:
                     print(json.dumps(payload, indent=2, ensure_ascii=False))
                 continue
-            message = post(("requests", request_id), webhook, seen and seen.get("message"), payloads[0])
-            if status == "approved":
+            previous = seen and seen.get("message")
+            # Edits it where the requests webhook can reach it; if it can't (the message is in the old channel),
+            # this posts a new one in the requests channel.
+            message = post(("requests", request_id), webhook, previous, payloads[0], previous)
+            if previous and message != previous and was_in != hook_id(webhook):
+                # Moved: take the old copy out of the other channel.
+                old = next((h for h in (args.webhook, args.requests_webhook, args.donations_webhook, args.summary_webhook)
+                            if h and hook_id(h) == was_in), None)
+                if old:
+                    try:
+                        delete_message(old, previous)
+                    except urllib.error.HTTPError:
+                        pass  # gone already, or that webhook can't reach it
+            if len(payloads) > 1:
                 publish(webhook, None, payloads[1])
-            posted[request_id] = {"message": message, "status": status, "updated": req.get("updated")}
+            posted[request_id] = {"message": message, "status": status, "updated": req.get("updated"), "hook": hook_id(webhook)}
             changed += 1
             print(f"Posted request {req.get('count')}{'g' if not req.get('item') else 'x item ' + str(req.get('item'))} by {req.get('by')} ({status}).")
             time.sleep(1)

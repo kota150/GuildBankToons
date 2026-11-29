@@ -53,14 +53,15 @@ class Discord(http.server.BaseHTTPRequestHandler):
         if path.startswith("/files/"):
             data = files[path[7:]]
             self.send_response(200); self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data); return
-        m = re.match(r"^/api/webhooks/1/tok(?:/messages/(\d+))?$", path)
+        m = re.match(r"^/api/webhooks/(\d+)/tok(?:/messages/(\d+))?$", path)
         if not m: return self.send(404, {"message": "Unknown Webhook"})
-        mid = m.group(1)
-        if mid and mid not in messages: return self.send(404, {"message": "Unknown Message"})
+        hook, mid = m.group(1), m.group(2)
+        # Like Discord: a webhook only sees the messages it posted.
+        if mid and (mid not in messages or messages[mid].get("hook") != hook): return self.send(404, {"message": "Unknown Message"})
         if method == "GET": return self.send(200, self.message(mid))
         if method == "DELETE": del messages[mid]; return self.send(204)
         payload, attachment = self.body()
-        msg = messages.get(mid, {}) if mid else {"attachments": []}
+        msg = messages.get(mid, {}) if mid else {"attachments": [], "hook": hook}
         msg.update({k: v for k, v in payload.items() if k in ("content", "embeds")})
         if attachment:
             key = uuid.uuid4().hex
@@ -81,6 +82,7 @@ server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Discord)
 PORT = server.server_address[1]
 threading.Thread(target=server.serve_forever, daemon=True).start()
 HOOK = f"http://127.0.0.1:{PORT}/api/webhooks/1/tok"
+HOOK2 = f"http://127.0.0.1:{PORT}/api/webhooks/2/tok"  # a separate requests channel
 
 
 # --- two PCs, each with its own copy of the companion and of WoW's saved file ---
@@ -195,6 +197,39 @@ sync_id = settings["sync_message"]
 del messages[sync_id]
 r = run(b, sv=write(b, saved(400, 12000, "mailed", 300, donation=True)))
 check("a deleted sync message is reported, not a crash", r.returncode == 0 and "sync message is gone" in r.stderr)
+
+# --- requests move to their own channel when requests_webhook is set ---
+c = pc("pcC")
+config(c, webhook=HOOK, no_summary=True, no_donations=True)
+run(c, sv=write(c, saved(600, 100, "open", 600)))
+state = lambda: json.load(open(os.path.join(c, ".guildbanktoons_state.json")))
+first = state()["requests"]["r1"]["message"]
+check("setup: the request is in the main channel", messages[first]["hook"] == "1")
+config(c, webhook=HOOK, requests_webhook=HOOK2, no_summary=True, no_donations=True)
+pings = lambda: sum(1 for m in messages.values() if m.get("hook") == "2" and "please mail" in (m.get("content") or ""))
+r = run(c, sv=write(c, saved(600, 100, "open", 600)))
+moved = state()["requests"]["r1"]["message"]
+check("an open request moves to the requests channel", r.returncode == 0 and first not in messages and messages[moved]["hook"] == "2")
+run(c, sv=write(c, saved(700, 100, "approved", 700)))
+check("its approval edits it there and pings there", state()["requests"]["r1"]["message"] == moved and "Approved" in messages[moved]["content"] and pings() == 1)
+r = run(c, sv=write(c, saved(700, 100, "approved", 700)))
+check("nothing moves or pings twice", r.returncode == 0 and state()["requests"]["r1"]["message"] == moved and pings() == 1)
+# Old companions saved no channel: a request they already posted in the requests channel is edited, not doubled.
+d = pc("pcD")
+config(d, webhook=HOOK, requests_webhook=HOOK2, no_summary=True, no_donations=True)
+run(d, sv=write(d, saved(800, 100, "open", 800)))
+st = json.load(open(os.path.join(d, ".guildbanktoons_state.json")))
+there = st["requests"]["r1"]["message"]
+del st["requests"]["r1"]["hook"]
+json.dump(st, open(os.path.join(d, ".guildbanktoons_state.json"), "w"))
+before = len(messages)
+run(d, sv=write(d, saved(900, 100, "approved", 900)))
+check("a request an older version already put in the requests channel is edited there, not posted again",
+      json.load(open(os.path.join(d, ".guildbanktoons_state.json")))["requests"]["r1"]["message"] == there
+      and "Approved" in messages[there]["content"] and len(messages) == before + 1)
+merged, dupes = companion.merge_state({"requests": {"r1": {"message": first}}}, {"requests": {"r1": {"message": moved}}},
+                                      {("requests", "r1"): (True, HOOK2, first)})
+check("the merge keeps a moved request instead of calling it a duplicate", merged["requests"]["r1"]["message"] == moved and not dupes)
 
 # --- the installer, in a pretend home folder, from an invite code ---
 home = tempfile.mkdtemp(prefix="home")
