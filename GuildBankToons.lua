@@ -39,6 +39,40 @@ local bankOpen, syncReady = false, false
 local updatePending, sinceUpdate = false, 0
 -- The game allows each addon prefix a burst of 10 messages, then 1 a second.
 local allowance, sendFailures = 10, 0
+-- One send budget shared by Village Command, GuildForge and GuildHold. The server limits all addon chat a
+-- character sends, not each addon's, so separate budgets added up and set off "The number of messages that can
+-- be sent is limited". Whichever addon loads first makes the budget; the others use it. The asker that has
+-- waited longest goes first, so one addon's long sync can't hold up the others.
+local function sharedPace()
+  local P=_G.GuildAddonsSendPace
+  if type(P)=='table' and type(P.take)=='function' then return P end
+  P={budget=8,max=8,rate=0.9,want={}}
+  local function refill()
+    local t=GetTime()
+    if P.at then P.budget=math.min(P.max,P.budget+math.max(0,t-P.at)*P.rate) end
+    P.at=t
+    return t
+  end
+  -- who: the addon (or channel) asking. True means send one message now.
+  function P.take(who)
+    local t=refill()
+    local mine=P.want[who]
+    if not mine or t-mine.seen>1 then mine={since=t}; P.want[who]=mine end
+    mine.seen=t
+    if P.budget<1 then return false end
+    for other,w in pairs(P.want) do
+      if other~=who and t-w.seen<=1 and w.since<mine.since then return false end
+    end
+    P.budget=P.budget-1
+    P.want[who]=nil
+    return true
+  end
+  -- The game said "too fast" anyway: everyone waits for the budget to refill.
+  function P.hold() refill(); P.budget=0 end
+  _G.GuildAddonsSendPace=P
+  return P
+end
+local pace=sharedPace()
 
 -- WoW: Forever runs on the modern (Midnight-era) API where many Classic globals moved into C_ namespaces.
 -- Resolve each once so the same file runs on Classic Era and Forever.
@@ -4661,7 +4695,7 @@ frame:SetScript('OnUpdate',function(_,elapsed)
   end
   allowance=math.min(10,allowance+elapsed)
   local lane=(#urgent>0 and urgent) or queue
-  if #lane>0 and allowance>=1 and not GV.messagingBlocked() then
+  if #lane>0 and allowance>=1 and not GV.messagingBlocked() and pace.take(PREFIX) then
     local item=lane[1]
     if GV.rawSend(item[1]) then
       table.remove(lane,1); allowance=allowance-1; sendFailures=0
@@ -4669,7 +4703,7 @@ frame:SetScript('OnUpdate',function(_,elapsed)
     else
       -- Throttled anyway (the server sets the real limit): wait for the allowance to refill. A message
       -- that keeps failing is dropped so it can't stall the queue.
-      allowance=0; sendFailures=sendFailures+1
+      allowance=0; pace.hold(); sendFailures=sendFailures+1
       if sendFailures>=5 then GV.note('DROPPED after 5 failed tries: '..tostring(item[1]):sub(1,80)); table.remove(lane,1); sendFailures=0 end
     end
   end

@@ -2,6 +2,11 @@
 
 All notable changes to GuildHold (formerly Un-Ninja Bank and Guild Bank Toons) are listed here.
 
+## [Unreleased]
+
+### Fixed
+- **Fewer "The number of messages that can be sent is limited" warnings.** The game limits all addon messages a character sends, not each addon's, so this addon now shares one send budget with Village Command and GuildForge. When guildmates log in, all three reply in turn, instead of all at once, and the game no longer has to refuse any.
+
 ## [1.0.8] - 2026-11-28
 
 ### Changed
