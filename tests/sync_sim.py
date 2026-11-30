@@ -150,6 +150,9 @@ class Client:
     def tick(s,dt):
         u=s.frame()['_OnUpdate']
         if u: u(s.frame(),dt)
+        # Another guild addon on the same character, sharing the send budget (see busy_neighbours below).
+        n=s.L.globals().NEIGHBOUR
+        if n: n()
     def setbags(s,items,bank=None):
         t=s.L.table()
         t[0]=s.L.table_from([s.L.table_from(i) for i in items])
@@ -778,5 +781,23 @@ m1.L.execute('InCombatLockdown=function() return false end'); m1.fire('PLAYER_RE
 check('guild info is read when combat ends', tagged()['sparevault']=='Spare Vault')
 m1.fire('ADDON_ACTION_BLOCKED','GuildBankToons','GetGuildText()')
 check('a guild info block out of combat stops further reads, quietly', GBT(m1).tagsBlocked and not any('GetGuildText' in l for l in m1.logs))
+# --- other guild addons syncing on every character, sharing the one send budget ---
+# Village Command and GuildForge can queue hundreds of messages at login. GuildHold's quick replies (offers,
+# answers) must still go out within its 5-second and 2-second windows.
+def busy_neighbours(c):
+    c.L.execute("NEIGH_LEFT=400 function NEIGHBOUR() if NEIGH_LEFT>0 and GuildAddonsSendPace and GuildAddonsSendPace.take('OTHER') then NEIGH_LEFT=NEIGH_LEFT-1 end end")
+for c in (bank,m1):
+    if not c.online: c.login(); bus.run(5)
+bus.run(20)
+m2.logout(); bus.run(2)
+bank.setbags([[2589,20],[14047,9]],bank=[[4306,60]])
+bank.fire('BANKFRAME_OPENED'); bus.run(1); bank.fire('BANKFRAME_CLOSED'); bus.run(20)
+latest_hash=bank.snap()['hash']
+bank.logout(); bus.run(3)
+for c in bus.clients:
+    if c.online: busy_neighbours(c)
+m2.login(); busy_neighbours(m2); bus.run(40)
+check('setup: Alice got the newest copy while Bob was away', m1.snap()['hash']==latest_hash)
+check('a busy send budget still lets a relayed copy through at login', m2.snap()['hash']==latest_hash)
 print('messages sent total:',bus.count)
 sys.exit(0 if ok else 1)

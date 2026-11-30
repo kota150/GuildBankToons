@@ -2,6 +2,12 @@
 
 All notable changes to GuildHold (formerly Un-Ninja Bank and Guild Bank Toons) are listed here.
 
+## [1.0.10] - 2026-11-29
+
+### Fixed
+- **Guild sync works again alongside the other guild addons.** The shared send budget in the last release could hold up short replies a guildmate was waiting for, so some syncs gave up and some guildmates didn't show as online.
+- **Quick replies go first.** Short messages a guildmate is waiting for (GuildHold's offers and answers, GuildForge's roll calls and replies) skip ahead of long syncs and always have a few sends kept for them, so they arrive in time even while another addon is catching up.
+
 ## [1.0.9] - 2026-11-29
 
 ### Fixed
