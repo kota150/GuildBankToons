@@ -1149,6 +1149,10 @@ function GV.createRequest(item,count,note,bank,opts)
   if to and nameId(to)==myId() then to=nil end
   local r={id=myId()..'-'..now()..'-'..math.random(100,999),by=member or key(),updated=now(),status='open',
     bank=bank,item=item,count=math.max(1,math.min(items and 99999 or 9999,count)),items=items,to=to,note=clean(note,60)}
+  -- Multiple bundles can be posted within one second. Never overwrite another request.
+  while g.requests[r.id] do
+    r.id=r.id:gsub('%d+$',function(n) return tostring(tonumber(n)+1) end)
+  end
   if member then
     -- Entered by an officer, so it's approved as it's made; every client accepts an approval from an officer.
     r.status,r.actor,r.approvedBy=('approved'),key(),key()
@@ -1208,6 +1212,13 @@ function GV.whisperOfficers(r)
   if #told>0 then log('Whispered '..table.concat(told,', ')..' (officers without the addon).',true) end
 end
 function GV.setRequestStatus(r,status)
+  local guild=GV.guild()
+  local current=guild and r and guild.requests[r.id]
+  if not current or current.status~=r.status or current.updated~=r.updated then
+    log('This request changed. Review the latest version before acting.',true)
+    requestUpdate()
+    return false
+  end
   if not GV.allowed(r,r.status,status,myId()) then
     log('You can\'t mark that request '..STATUSES[status]:lower()..'.',true)
     return false
@@ -2095,16 +2106,16 @@ end
 -- For other addons ------------------------------------------------------------------------------------
 -- GuildForge (or any addon) can show what the guild bank holds and make requests through this table. It only
 -- grows: functions keep their meaning, and `version` goes up when one is added. Check it exists before use.
---   API.version                       1
+--   API.version                       4
 --   API.HasBank()                     true in a guild with at least one bank toon or guild bank tab
 --   API.Available(itemID)             total available (after approved requests), and {[bank name]=count}
---   API.Request(items,note,mailTo)    items: {[itemID]=count}. Asks whichever bank toons have them (one request
---                                     per toon, one approval and one mail each); mailTo has the materials mailed
+--   API.Request(items,note,mailTo)    items: {[itemID]=count}. Asks whichever bank toons have them (up to eight
+--                                     items per approval and mail); mailTo has the materials mailed
 --                                     to a crafter instead. Returns: request ids, {[itemID]=count} the bank
 --                                     couldn't cover, and why nothing was made (or nil)
 --   API.Open(tab)                     opens the window: 'items', 'requests', 'donations', 'goals', 'settings', 'gm'
 --   API.RegisterCallback(fn)          fn() runs (briefly after) whenever the bank, requests or plan change
-GuildBankToonsAPI={version=1}
+GuildBankToonsAPI={version=4}
 local API=GuildBankToonsAPI
 local callbacks={}
 function API.HasBank() return GV.guild()~=nil and #GV.bankList()>0 end
@@ -2118,46 +2129,171 @@ function API.Available(item)
   end
   return total,per
 end
-function API.Request(items,note,mailTo)
-  local g=GV.guild()
-  if not g or type(items)~='table' then return {},items or {},'Not in a guild with a guild bank.' end
-  -- Each item comes from the bank toon with the most of it; then one request per bank toon.
-  local byBank,missing,order={},{},{}
-  for key,amount in pairs(items) do
-    local id,want=tonumber(key),math.floor(tonumber(amount) or 0)
-    if id and id>0 and want>0 then
-      local best,most
-      for _,bank in ipairs(GV.bankList()) do
-        local n=GV.available(bank.id,id)
-        if n>0 and (not most or n>most) then best,most=bank,n end
-      end
-      if best then
-        local take=math.min(want,most)
-        if not byBank[best.id] then
-          byBank[best.id]={name=(g.banks[best.id] and g.banks[best.id].owner) or best.name,items={},n=0}
-          order[#order+1]=best.id
-        end
-        local b=byBank[best.id]
-        -- One request holds up to MAX_BUNDLE different items; more go in another request to the same toon.
-        if b.n>=MAX_BUNDLE then b.more=b.more or {}; b.more[id]=take else b.items[id]=take; b.n=b.n+1 end
-        if take<want then missing[id]=want-take end
-      else
-        missing[id]=want
-      end
+-- Build a deterministic preview without posting, reserving or consuming the daily allowance.
+-- Prefer full stacks at a single source, then split the balance across smaller sources.
+function API.Plan(items)
+  local bundles,missing={},{}
+  local banks,ids,wants=GV.bankList(),{},{}
+  for key,value in pairs(type(items)=='table' and items or {}) do
+    local id,n=tonumber(key),math.floor(tonumber(value) or 0)
+    if id and id>0 and id<math.huge and id==math.floor(id) and n>0 and n<math.huge then
+      if not wants[id] then ids[#ids+1]=id end
+      wants[id]=(wants[id] or 0)+n
     end
   end
-  local made,why={},nil
-  for _,bankId in ipairs(order) do
-    local b=byBank[bankId]
-    for _,set in ipairs({b.items,b.more}) do
-      if set and next(set) then
-        local r,err=GV.createRequest(set,0,note,b.name,{to=mailTo})
-        if r then made[#made+1]=r.id else why=err end
+  table.sort(ids)
+  -- Approved orders are already reserved. Also avoid offering the player the same
+  -- units they have on order while they wait for approval.
+  local g,me=GV.guild(),myId()
+  local held,current={},{}
+  for _,bank in ipairs(banks) do held[bank.id]=GV.reserved(bank.id) end
+  for _,r in pairs(g and g.requests or {}) do
+    local reserved=held[nameId(r.bank)]
+    if reserved and r.status=='open' and nameId(r.to or r.by)==me then
+      for id,n in pairs(GV.requestItems(r)) do reserved[id]=(reserved[id] or 0)+n end
+    end
+  end
+  for _,id in ipairs(ids) do
+    local sources={}
+    for _,bank in ipairs(banks) do
+      local snap=g.banks[bank.id] or {}
+      local n=(snap.bags and snap.bags[id] or 0)+(snap.bank and snap.bank[id] or 0)-(held[bank.id][id] or 0)
+      if n>0 then sources[#sources+1]={bank=bank,n=n} end
+    end
+    table.sort(sources,function(a,b)
+      if a.n==b.n then return a.bank.id<b.bank.id end
+      return a.n>b.n
+    end)
+    local left=wants[id]
+    for _,source in ipairs(sources) do
+      local bank=source.bank
+      local bundle=current[bank.id]
+      if not bundle or bundle.size>=MAX_BUNDLE then
+        bundle={bank=bank.name,label=GV.bankTitle(bank.name),items={},size=0}
+        current[bank.id]=bundle
+        bundles[#bundles+1]=bundle
       end
+      local take=math.min(left,source.n,9999)
+      bundle.items[id]=take
+      bundle.size=bundle.size+1
+      left=left-take
+      if left==0 then break end
+    end
+    if left>0 then missing[id]=left end
+  end
+  return bundles,missing
+end
+function API.Request(items,note,mailTo)
+  if not GV.guild() or type(items)~='table' then return {},items or {},'Not in a guild with a guild bank.' end
+  local bundles,missing=API.Plan(items)
+  local made,why={},nil
+  for _,bundle in ipairs(bundles) do
+    local r,err=GV.createRequest(bundle.items,0,note,bundle.bank,{to=mailTo})
+    if r then made[#made+1]=r.id
+    else
+      why=err
+      for id,n in pairs(bundle.items) do missing[id]=(missing[id] or 0)+n end
     end
   end
   if #made==0 and not why then why='The guild bank has none of these right now.' end
   return made,missing,(#made==0) and why or nil
+end
+
+-- A personal queue. An officer's ability to close somebody else's mail is not a mail assignment.
+function GV.taskFor(r,me)
+  if r.status=='open' and GV.allowed(r,'open','approved',me) then return 'review' end
+  if r.status=='approved' and GV.canMail(r,me) then return 'mail' end
+end
+-- Project each active order against the last shared inventory, before search or filters.
+-- Reservations go first. The rest of the queue is a forecast, never an approval.
+function GV.coverage(requests)
+  local g=GV.guild()
+  local queue,available,used,result={},{},{},{}
+  if not g then return result end
+  for _,bank in ipairs(GV.bankList()) do
+    available[bank.id]=g.banks[bank.id]
+    used[bank.id]={}
+  end
+  for _,r in ipairs(requests) do if isActive(r) then queue[#queue+1]=r end end
+  table.sort(queue,function(a,b)
+    if a.status~=b.status then return a.status=='approved' end
+    local x,y=GV.requestCreated(a),GV.requestCreated(b)
+    if x==y then return a.id<b.id end
+    return x<y
+  end)
+  for _,r in ipairs(queue) do
+    local source=nameId(r.bank)
+    local snap=available[source]
+    local row={unknown=not snap,missing={},short=0,stamp=snap and snap.stamp}
+    result[r.id]=row
+    if snap then
+      local counts=used[source]
+      local items=r.item==0 and {[0]=r.count} or GV.requestItems(r)
+      for id,n in pairs(items) do
+        local held=(snap.bags and snap.bags[id] or 0)+(snap.bank and snap.bank[id] or 0)
+        if id==0 then held=math.floor((snap.gold or 0)/10000) end
+        local short=n-math.max(0,held-(counts[id] or 0))
+        if short>0 then row.missing[id]=short; row.short=row.short+short end
+        counts[id]=(counts[id] or 0)+n
+      end
+    end
+  end
+  return result
+end
+function GV.stockWarning(row)
+  if not row then return end
+  if row.unknown then return 'No snapshot' end
+  if row.short>0 then return 'Short '..row.short..(row.missing[0] and 'g' or '') end
+end
+function GV.requestMatches(q,term)
+  if term=='' then return true end
+  local text=table.concat({GV.requestLabel(q,true),q.by,q.bank,GV.bankTitle(q.bank),q.to or '',q.note or '',q.status},' ')
+  if text:lower():find(term,1,true) then return true end
+  -- The compact label only names the first three items in a bundle.
+  for id in pairs(GV.requestItems(q)) do
+    if tostring(id)==term or (GV.itemInfo(id) or ''):lower():find(term,1,true) then return true end
+  end
+  return false
+end
+-- Shopping previews only need counts, so skip sorting the ledger and loading item names.
+function API.Incoming()
+  local g,me,counts=GV.guild(),myId(),{}
+  for _,r in pairs(g and g.requests or {}) do
+    if isActive(r) and nameId(r.to or r.by)==me then
+      for id,n in pairs(GV.requestItems(r)) do counts[id]=(counts[id] or 0)+n end
+    end
+  end
+  return counts
+end
+function API.Work()
+  local me=myId()
+  local out={review=0,mail=0,incoming={},tasks={},deliveries={},warnings=0}
+  local requests=GV.requestList()
+  local coverage=GV.coverage(requests)
+  for _,r in ipairs(requests) do
+    local warning=GV.stockWarning(coverage[r.id])
+    if warning then out.warnings=out.warnings+1 end
+    local kind=GV.taskFor(r,me)
+    if kind then
+      out[kind]=out[kind]+1
+      out.tasks[#out.tasks+1]={kind=kind,warning=warning,recipient=displayName(r.to or r.by),
+        source=GV.bankTitle(r.bank),label=GV.requestLabel(r,true),created=GV.requestCreated(r)}
+    end
+    if isActive(r) and nameId(r.to or r.by)==me then
+      out.deliveries[#out.deliveries+1]={source=GV.bankTitle(r.bank),label=GV.requestLabel(r,true),
+        status=r.status,warning=warning,created=GV.requestCreated(r)}
+      for id,n in pairs(GV.requestItems(r)) do out.incoming[id]=(out.incoming[id] or 0)+n end
+    end
+  end
+  table.sort(out.tasks,function(a,b) return a.created<b.created end)
+  table.sort(out.deliveries,function(a,b) return a.created<b.created end)
+  return out
+end
+function API.OpenWork(filter)
+  db.ui.reqFilter=(filter=='inbox' or filter=='short') and filter or 'work'
+  GV.open('requests')
+  ui.reqSearch:SetText('')
+  requestUpdate()
 end
 function API.Open(tab) GV.open(tab) end
 function API.RegisterCallback(fn) if type(fn)=='function' then callbacks[#callbacks+1]=fn end end
@@ -2604,7 +2740,7 @@ end
 -- the bank toons down the side and their items beside them like a bag, totalled across toons; hover an item,
 -- or switch to the list, to see each toon's share.
 -- The window moves, resizes and scales, and remembers all three, so it fits any screen.
-local TABS={{key='items',label='Bank'},{key='requests',label='Requests'},{key='donations',label='Ledger'},{key='goals',label='Goals'},
+local TABS={{key='items',label='Bank'},{key='requests',label='Requests'},{key='supplies',label='Supplies'},{key='donations',label='Ledger'},{key='goals',label='Goals'},
   {key='settings',label='Settings'},{key='gm',label='Guild'}}
 local ITEM_ROW_H=36
 local SIDEBAR_W=176
@@ -3057,11 +3193,17 @@ function GV.itemEntryTooltip(owner,e)
       GameTooltip:AddDoubleLine(GV.bankTitle(t.name),table.concat(parts,', '),1,.82,0,1,1,1)
     end
     if e.want then GameTooltip:AddDoubleLine('The guild wants',e.want..(e.short>0 and (ORANGE..' (need '..e.short..')|r') or ''),1,.82,0,1,1,1) end
+    GameTooltip:AddLine('Ctrl-click to set a personal supply target',.5,.85,1)
     GameTooltip:AddLine('Click to request   ·   Shift-click to link'..(GV.isOfficer(myId()) and '   ·   Alt-click to set how many the guild wants' or ''),.6,.6,.6,true)
     GameTooltip:Show()
 end
 function GV.itemEntryClick(e)
   if IsShiftKeyDown() then linkItem(e.id)
+  elseif IsControlKeyDown and IsControlKeyDown() then
+    API.OpenSupplies('keep')
+    ui.supplyItem:SetText(tostring(e.id))
+    ui.supplyAmount:SetText(tostring(GV.supplyTargets()[e.id] or 1))
+    ui.supplyAmount:SetFocus(); ui.supplyAmount:HighlightText()
   elseif IsAltKeyDown and IsAltKeyDown() and GV.isOfficer(myId()) then
     if StaticPopup_Show then StaticPopup_Show('GUILDBANKTOONS_WANT',e.name,nil,{item=e.id,want=e.want}) end
   else GV.openRequestDialog(e) end
@@ -3303,9 +3445,274 @@ function GV.submitRequest()
   d:Hide()
 end
 
+-- Supplies combines obligations before counting bags, personal bank stock and incoming mail.
+-- Nothing is sent until the player reviews the proposed bundles and confirms the same plan.
+function GV.supplyTargets()
+  local g,me=GV.guild(),myId()
+  if not g or not me then return {} end
+  g.supplyTargets=g.supplyTargets or {}
+  g.supplyTargets[me]=g.supplyTargets[me] or {}
+  return g.supplyTargets[me]
+end
+function GV.setSupplyTarget(id,n)
+  if not GV.guild() or not id or id<1 or id>99999999 or id~=math.floor(id) or not n or n<0 or n>9999 or n~=math.floor(n) then return false end
+  GV.supplyTargets()[id]=n>0 and n or nil
+  ui.review=nil
+  requestUpdate()
+  return true
+end
+function GV.supplyPlan(mode,slot,skip)
+  local p={rows={},ask={},goal=0,packed=0,waiting=0,personal=0,order=0,gather=0,
+    guild=guildKey(),mode=mode,limit=GV.rule('limit'),spent=GV.requestedToday(myId())}
+  local incoming=API.Incoming()
+  local by={}
+  local function add(id,n,kind)
+    if not id or id<=0 or not n or n<=0 then return end
+    local e=by[id] or {id=id,goal=0,craft=0,hunt=0,keep=0}
+    by[id]=e
+    e.goal=e.goal+n
+    e[kind]=e[kind]+n
+    return e
+  end
+  if mode=='all' or mode=='keep' then
+    for id,n in pairs(GV.supplyTargets()) do add(id,n,'keep') end
+  end
+  if mode=='all' or mode=='hunt' then
+    local fn=VillageCommandAPI and VillageCommandAPI.HuntItems
+    if fn then
+      local ok,items=pcall(fn)
+      if ok then for id,n in pairs(items) do add(id,n,'hunt') end end
+    end
+  end
+  if mode=='all' or mode=='craft' then
+    local fn=GuildForgeAPI and (slot and GuildForgeAPI.PlanFor or GuildForgeAPI.SupplyPlan)
+    if fn then
+      local ok,list=pcall(fn,slot)
+      if ok and list then
+        p.title,p.slot,p.unknown=list.title,list.slot,list.unknown
+        for _,line in ipairs(list.lines) do
+          local e=add(line.id,line.need,'craft')
+          if e then e.withdraw=line.bank end
+        end
+      end
+    end
+  end
+  local count=GetItemCount or (C_Item and C_Item.GetItemCount)
+  local fallback=not count and GV.scanContainers(GV.bagIds())
+  for id,e in pairs(by) do
+    local n=fallback and fallback[id] or 0
+    if count then
+      local ok,v=pcall(count,id)
+      if ok and not isSecret(v) then n=tonumber(v) or 0 end
+    end
+    e.packed=math.min(e.goal,n)
+    e.personal=math.min(e.goal-e.packed,e.withdraw or 0)
+    e.waiting=math.min(e.goal-e.packed-e.personal,incoming[id] or 0)
+    e.short=e.goal-e.packed-e.personal-e.waiting
+    e.skip=skip and skip[id]
+    if e.short>0 and not e.skip then p.ask[id]=e.short end
+    e.name=GV.itemInfo(id) or ('Item #'..id)
+    p.rows[#p.rows+1]=e
+    for _,k in ipairs({'goal','packed','personal','waiting'}) do p[k]=p[k]+e[k] end
+  end
+  table.sort(p.rows,function(a,b)
+    if a.short~=b.short then return a.short>b.short end
+    return a.id<b.id
+  end)
+  p.bundles,p.missing=API.Plan(p.ask)
+  for _,e in ipairs(p.rows) do
+    e.gather=p.missing[e.id] or 0
+    e.order=(p.ask[e.id] or 0)-e.gather
+    p.order=p.order+e.order
+    p.gather=p.gather+e.gather
+  end
+  p.blocked=p.limit>0 and p.spent+p.order>p.limit
+  return p
+end
+function GV.sameSupplies(a,b)
+  if not a or not b or a.guild~=b.guild or a.mode~=b.mode or a.slot~=b.slot or a.title~=b.title
+    or a.order~=b.order or #a.bundles~=#b.bundles or #a.rows~=#b.rows then return false end
+  for i,e in ipairs(a.rows) do
+    local r=b.rows[i]
+    if e.id~=r.id or e.goal~=r.goal or e.short~=r.short or e.skip~=r.skip or e.packed~=r.packed
+      or e.personal~=r.personal or e.waiting~=r.waiting then return false end
+  end
+  for i,x in ipairs(a.bundles) do
+    local y=b.bundles[i]
+    if x.bank~=y.bank or x.size~=y.size then return false end
+    for id,n in pairs(x.items) do if y.items[id]~=n then return false end end
+  end
+  return true
+end
+function API.OpenSupplies(mode,slot)
+  ui.supplyMode=(mode=='keep' or mode=='craft' or mode=='hunt') and mode or 'all'
+  ui.supplySlot,ui.omit,ui.review=slot,{},nil
+  GV.open('supplies')
+  GV.refreshSupplies()
+end
+function GV.submitSupplies()
+  local old=ui.review
+  local fresh=GV.supplyPlan(ui.supplyMode,ui.supplySlot,ui.omit)
+  ui.review=nil
+  if not GV.sameSupplies(old,fresh) or fresh.blocked or fresh.order==0 then
+    log('Supplies changed. Review the current quantities.',true)
+  else
+    local made,missing,why=API.Request(fresh.ask,'Personal supplies')
+    local left=0
+    for _,n in pairs(missing) do left=left+n end
+    log(#made..' requests placed. '..left..' units still needed.'..(why and ' '..why or ''),true)
+  end
+  GV.refreshSupplies()
+end
+function GV.buildSupplies(page)
+  ui.supplyMode,ui.omit='all',{}
+  ui.sources=segmented(page,{{'all','Combined'},{'craft','Crafting'},{'hunt','Hunts'},{'keep','Personal'}},
+    function() return ui.supplyMode end,function(v) ui.supplyMode=v; ui.omit={}; ui.review=nil end,88)
+  ui.sources[1]:SetPoint('TOPLEFT',6,-3)
+  local agenda=button(page,'Agenda',86); agenda:SetPoint('TOPRIGHT',-194,-3)
+  agenda:SetScript('OnClick',function() if VillageCommandAPI then VillageCommandAPI.OpenAgenda() end end)
+  ui.supplyAgenda=agenda
+  local inbox=button(page,'Inbox',80); inbox:SetPoint('TOPRIGHT',-8,-3)
+  inbox:SetScript('OnClick',function() API.OpenWork('inbox') end)
+  local source=button(page,'Open list',94); source:SetPoint('RIGHT',inbox,'LEFT',-6,0)
+  source:SetScript('OnClick',function()
+    if GuildForgeAPI and GuildForgeAPI.OpenList and ui.supplyData.slot then GuildForgeAPI.OpenList(ui.supplyData.slot) end
+  end)
+  ui.supplySource=source
+  ui.supplyStats={}
+  for i,title in ipairs({'In bags','Withdraw','Incoming','From guild','Gather elsewhere'}) do
+    local f=CreateFrame('Frame',nil,page)
+    f:SetPoint('TOPLEFT',6+(i-1)*144,-35); f:SetSize(139,52)
+    local bg=f:CreateTexture(nil,'BACKGROUND'); bg:SetAllPoints(); bg:SetColorTexture(.14,.12,.08,.8)
+    local accent=f:CreateTexture(nil,'ARTWORK'); accent:SetPoint('TOPLEFT'); accent:SetPoint('BOTTOMLEFT'); accent:SetWidth(3)
+    local c=({{.3,.86,.5},{.5,.7,1},{.6,.5,.95},{1,.8,.26},{1,.48,.2}})[i]
+    accent:SetColorTexture(c[1],c[2],c[3],1)
+    local value=label(f,'GameFontNormalLarge'); value:SetPoint('TOPLEFT',10,-7)
+    value:SetTextColor(c[1],c[2],c[3]); ui.supplyStats[i]=value
+    local sub=label(f,'GameFontHighlightSmall'); sub:SetPoint('BOTTOMLEFT',10,6); sub:SetText(title)
+  end
+  ui.supplyHeading=label(page,'GameFontNormal'); ui.supplyHeading:SetPoint('TOPLEFT',8,-97); ui.supplyHeading:SetPoint('RIGHT',-12,0)
+  local area=CreateFrame('Frame',nil,page); area:SetPoint('TOPLEFT',4,-120); area:SetPoint('BOTTOMRIGHT',-4,72)
+  ui.supplyList=GV.makeList(area,42,function(row)
+    itemRowParts(row)
+    row.name:SetPoint('RIGHT',-265,0); row.detail:SetPoint('RIGHT',-118,0)
+    row.action=label(row,'GameFontNormal','RIGHT'); row.action:SetPoint('TOPRIGHT',-10,-5)
+    row.meter=CreateFrame('StatusBar',nil,row); row.meter:SetSize(98,7); row.meter:SetPoint('BOTTOMRIGHT',-10,9)
+    row.meter:SetStatusBarTexture('Interface\\TargetingFrame\\UI-StatusBar')
+    local bg=row.meter:CreateTexture(nil,'BACKGROUND'); bg:SetAllPoints(); bg:SetColorTexture(0,0,0,.7)
+    row:SetScript('OnEnter',function(self)
+      local e=self.entry
+      if not e or not e.id then return end
+      itemTooltip(self,e.id)
+      GameTooltip:AddLine('Crafts '..e.craft..'   ·   Hunts '..e.hunt..'   ·   Personal '..e.keep,1,.82,0)
+      GameTooltip:AddLine('Click to include or skip this item. Shift-click to link.',.8,.8,.8)
+      GameTooltip:Show()
+    end)
+    row:SetScript('OnLeave',GameTooltip_Hide)
+    row:SetScript('OnClick',function(self)
+      local e=self.entry
+      if not e or not e.id or ui.review then return end
+      if IsShiftKeyDown() then linkItem(e.id); return end
+      if e.short>0 then ui.omit[e.id]=not ui.omit[e.id] or nil; GV.refreshSupplies() end
+    end)
+  end,function(row,e)
+    row.icon:SetTexture(e.icon or QUESTION_ICON)
+    row.name:SetText(e.name); row.detail:SetText(e.detail); row.action:SetText(e.action)
+    row.meter:SetShown(e.id~=nil)
+    if e.id then
+      row.meter:SetMinMaxValues(0,e.goal); row.meter:SetValue(e.packed)
+      row.meter:SetStatusBarColor(.29,.83,.52)
+    end
+  end)
+  ui.supplyEmpty=label(area,'GameFontDisable','CENTER',true)
+  ui.supplyEmpty:SetPoint('TOPLEFT',10,-40); ui.supplyEmpty:SetPoint('RIGHT',-28,0)
+  ui.supplyHint=label(page,'GameFontHighlightSmall'); ui.supplyHint:SetPoint('BOTTOMLEFT',8,45); ui.supplyHint:SetPoint('RIGHT',-10,0)
+  ui.supplyItem=editBox(page,170,'Item link or ID'); ui.supplyItem:SetPoint('BOTTOMLEFT',12,10)
+  ui.supplyAmount=editBox(page,54,'Qty'); ui.supplyAmount:SetPoint('LEFT',ui.supplyItem,'RIGHT',14,0)
+  ui.supplyAmount:SetNumeric(true); ui.supplyAmount:SetMaxLetters(4)
+  ui.supplySet=button(page,'Set personal',108); ui.supplySet:SetPoint('LEFT',ui.supplyAmount,'RIGHT',9,0)
+  ui.supplySet:SetScript('OnClick',function()
+    local text=ui.supplyItem:GetText() or ''
+    local id=tonumber(text:match('item:(%d+)') or text)
+    if GV.setSupplyTarget(id,tonumber(ui.supplyAmount:GetText())) then
+      ui.supplyMode='keep'; ui.omit={}; ui.supplyItem:SetText(''); ui.supplyAmount:SetText('')
+      ui.supplyItem:ClearFocus(); ui.supplyAmount:ClearFocus(); GV.refreshSupplies()
+    else log('Enter an item link or item ID and a quantity from 0 to 9999.',true) end
+  end)
+  ui.supplyGo=button(page,'Review order',158); ui.supplyGo:SetPoint('BOTTOMRIGHT',-10,10)
+  ui.supplyBack=button(page,'Include all',110); ui.supplyBack:SetPoint('RIGHT',ui.supplyGo,'LEFT',-6,0)
+  ui.supplyBack:SetScript('OnClick',function()
+    if ui.review then ui.review=nil else ui.omit={} end
+    GV.refreshSupplies()
+  end)
+  ui.supplyGo:SetScript('OnClick',function()
+    if ui.review then GV.submitSupplies() else ui.review=ui.supplyData; GV.refreshSupplies() end
+  end)
+end
+function GV.refreshSupplies()
+  if not GV.huntHook and VillageCommandAPI and VillageCommandAPI.OnHuntsChanged then
+    GV.huntHook=true
+    VillageCommandAPI.OnHuntsChanged(function()
+      if window and window:IsShown() and db.ui.mode=='supplies' then requestUpdate() end
+    end)
+  end
+  ui.supplyAgenda:SetShown(VillageCommandAPI and VillageCommandAPI.OpenAgenda~=nil or false)
+  if not GV.forgeHook and GuildForgeAPI and GuildForgeAPI.RegisterCallback then
+    GV.forgeHook=true
+    GuildForgeAPI.RegisterCallback(function()
+      if window and window:IsShown() and db.ui.mode=='supplies' then requestUpdate() end
+    end)
+  end
+  local p=GV.supplyPlan(ui.supplyMode,ui.supplySlot,ui.omit)
+  local changed=ui.review and not GV.sameSupplies(ui.review,p)
+  if changed then ui.review=nil end
+  ui.supplyData=p
+  ui.sources.refresh()
+  ui.supplySource:SetShown(p.slot~=nil and GuildForgeAPI and GuildForgeAPI.OpenList~=nil or false)
+  for i,v in ipairs({p.packed..' / '..p.goal,p.personal,p.waiting,p.order,p.gather}) do ui.supplyStats[i]:SetText(v) end
+  local rows={}
+  if ui.review then
+    for i,b in ipairs(p.bundles) do
+      local ids={}
+      for id in pairs(b.items) do ids[#ids+1]=id end
+      table.sort(ids)
+      for _,id in ipairs(ids) do
+        local name,_,_,icon=GV.itemInfo(id)
+        rows[#rows+1]={icon=icon,name=name or ('Item #'..id),detail='Request '..i..'   ·   '..b.label,action='× '..b.items[id]}
+      end
+    end
+  else
+    for _,e in ipairs(p.rows) do
+      e.icon=select(4,GV.itemInfo(e.id))
+      e.action=e.skip and MUTED..'Skipped|r' or e.packed==e.goal and GREEN..'Packed|r'
+        or (e.order>0 and YELLOW..'Request '..e.order..'|r   ' or '')..(e.gather>0 and ORANGE..'Gather '..e.gather..'|r' or e.order==0 and 'Covered' or '')
+      e.detail='Bags '..e.packed..' / '..e.goal..'   ·   Withdraw '..e.personal..'   ·   Incoming '..e.waiting
+        ..(e.keep>0 and '   ·   Personal '..e.keep or '')
+      rows[#rows+1]=e
+    end
+  end
+  ui.supplyList:SetData(rows)
+  ui.supplyHeading:SetText((ui.review and 'Review   ·   '..#p.bundles..' requests to this character' or
+    ((p.title or 'Supplies')..'   ·   '..#rows..' materials   ·   Click a row to skip it'))
+    ..((p.unknown or 0)>0 and ORANGE..'   ·   Incomplete recipes|r' or ''))
+  ui.supplyEmpty:SetText(#rows>0 and '' or 'Set a personal target below, add GuildForge recipes or join an item hunt in Village Command.')
+  local hint=ui.review and 'Confirm to post the quantities above for guild approval.' or 'Personal targets are extra units to keep. Set quantity to 0 to remove a target.'
+  if changed then hint='Stock or needs changed. Review the new quantities.' end
+  if p.limit>0 then hint='Daily allowance left: '..math.max(0,p.limit-p.spent)..'   ·   '..hint end
+  if p.blocked then hint=ORANGE..'Over daily limit. '..math.max(0,p.limit-p.spent)..' units left today. Skip items to reduce the order.|r' end
+  ui.supplyHint:SetText(hint)
+  ui.supplyBack:SetText(ui.review and 'Back' or 'Include all')
+  -- Keep the final action away from the first click, even on a double-click.
+  ui.supplyGo:ClearAllPoints()
+  ui.supplyGo:SetPoint('BOTTOMRIGHT',ui.review and -190 or -10,10)
+  ui.supplyGo:SetText(ui.review and 'Confirm requests' or 'Review order')
+  if p.order>0 and not p.blocked then ui.supplyGo:Enable() else ui.supplyGo:Disable() end
+  for _,f in ipairs({ui.supplySet,ui.supplyItem,ui.supplyAmount}) do f:SetShown(not ui.review) end
+end
+
 -- Requests tab ------------------------------------------------------------------------------------
 function GV.buildRequestsPage(page)
-  ui.reqFilter=segmented(page,{{'active','Active'},{'mine','Mine'},{'all','All'}},
+  ui.reqFilter=segmented(page,{{'active','Active'},{'mine','Mine'},{'work','To do'},{'inbox','Inbox'},{'short','Check'},{'all','All'}},
     function() return db.ui.reqFilter end,function(v) db.ui.reqFilter=v end,64)
   pinRight(ui.reqFilter,page,64,24)
   ui.reqSearch=editBox(page,200,'Search item, name or note',true)
@@ -3337,6 +3744,18 @@ function GV.buildRequestRow(row)
     GameTooltip:AddLine('Requested by '..displayName(q.by)..' from '..displayName(q.bank)..', '..ago(GV.requestCreated(q)),1,1,1)
     if q.to then GameTooltip:AddLine('Craft order: '..displayName(q.bank)..' mails the materials to '..displayName(q.to),1,.82,0,true) end
     if (q.note or '')~='' then GameTooltip:AddLine('"'..q.note..'"',1,.82,0,true) end
+    local stock=ui.requestCoverage and ui.requestCoverage[q.id]
+    if stock then
+      if stock.unknown then GameTooltip:AddLine('No shared snapshot for this source.',1,.7,.25)
+      else
+        GameTooltip:AddLine('Stock forecast · approved first, then oldest requests',1,.82,0)
+        if stock.stamp then GameTooltip:AddLine('Inventory updated '..ago(stock.stamp),.8,.8,.8) end
+        if stock.short==0 then GameTooltip:AddLine('Covered by reported stock',.4,1,.5) end
+        for id,n in pairs(stock.missing) do
+          GameTooltip:AddDoubleLine(id==0 and 'Gold' or GV.itemInfo(id) or ('Item #'..id),'Short '..n,1,.7,.35,1,.5,.3)
+        end
+      end
+    end
     if q.status=='open' then GameTooltip:AddLine(STATUSES.open,.6,.6,.6)
     else GameTooltip:AddLine(STATUSES[q.status]..' by '..displayName(q.actor or '?'),.6,.6,.6) end
     if q.status=='mailed' and q.approvedBy then GameTooltip:AddLine('Approved by '..displayName(q.approvedBy),.6,.6,.6) end
@@ -3352,6 +3771,8 @@ function GV.drawRequestRow(row,q)
   row.icon:SetTexture(q.item==0 and COIN_ICON or icon or QUESTION_ICON)
   row.name:SetText(GV.requestLabel(q,true)..(q.to and (MUTED..'  for |r'..displayName(q.to)) or '')); qualityColor(row.name,quality,not isActive(q))
   local parts={displayName(q.by)..MUTED..' from |r'..GV.bankTitle(q.bank),MUTED..ago(tonumber(q.id:match('%-(%d+)%-%d+$')) or q.updated)..'|r'}
+  local warning=GV.stockWarning(ui.requestCoverage and ui.requestCoverage[q.id])
+  if warning then table.insert(parts,1,'|cffff9840'..warning..'|r') end
   if (q.note or '')~='' then parts[#parts+1]=MUTED..'"'..q.note..'"|r' end
   row.detail:SetText(table.concat(parts,MUTED..'   ·   |r'))
   local specs,me={},myId()
@@ -3370,21 +3791,38 @@ function GV.refreshRequests()
   ui.reqFilter.refresh()
   local me,term,filter=myId(),(ui.reqSearch:GetText() or ''):lower(),db.ui.reqFilter
   local list,waiting,toMail={},0,0
-  for _,q in ipairs(GV.requestList()) do
+  local requests=GV.requestList()
+  ui.requestCoverage=GV.coverage(requests)
+  for _,q in ipairs(requests) do
     if q.status=='open' then waiting=waiting+1 end
     if q.status=='approved' then toMail=toMail+1 end
-    local keep=filter=='all' or (filter=='active' and isActive(q)) or (filter=='mine' and (nameId(q.by)==me or nameId(q.bank)==me))
-    if keep and term~='' then
-      local text=(GV.requestLabel(q,true)..' '..q.by..' '..q.bank..' '..(q.to or '')..' '..(q.note or '')):lower()
-      keep=text:find(term,1,true)~=nil
-    end
-    if keep then list[#list+1]=q end
+    local recipient=nameId(q.to or q.by)==me
+    local keep=filter=='all' or (filter=='work' and GV.taskFor(q,me))
+      or (filter=='inbox' and isActive(q) and recipient)
+      or (filter=='short' and GV.stockWarning(ui.requestCoverage[q.id]))
+      or (filter=='active' and isActive(q))
+      or (filter=='mine' and (recipient or nameId(q.by)==me or nameId(q.bank)==me))
+    if keep and GV.requestMatches(q,term) then list[#list+1]=q end
+  end
+  if filter=='work' or filter=='short' or filter=='inbox' then
+    table.sort(list,function(a,b) return GV.requestCreated(a)<GV.requestCreated(b) end)
   end
   ui.reqList:SetData(list)
   local who=GV.isApprover(me) and 'You can approve or deny requests.' or 'Click an item on the Bank tab to request it.'
   ui.reqInfo:SetText(YELLOW..waiting..'|r waiting for approval   ·   '..GREEN..toMail..'|r approved, waiting to be mailed   ·   '..MUTED..who..'|r')
   local empty=''
   if #list==0 then empty=term~='' and ('Nothing matches "'..term..'".') or (filter=='active' and 'No open requests.' or 'No requests.') end
+  if filter=='work' then
+    ui.reqInfo:SetText(#list..' to review or mail   ·   Oldest first')
+    if #list==0 and term=='' then empty='Nothing for you to approve or mail.' end
+  end
+  if filter=='inbox' then
+    ui.reqInfo:SetText(#list..' active deliveries to this character   ·   Includes craft orders')
+    if #list==0 and term=='' then empty='No pending deliveries.' end
+  elseif filter=='short' then
+    ui.reqInfo:SetText(#list..' need a stock check   ·   Hover for missing items and snapshot age')
+    if #list==0 and term=='' then empty='No stock warnings for active orders.' end
+  end
   ui.reqEmpty:SetText(empty)
 end
 
@@ -4217,7 +4655,7 @@ end
 function GV.buildWindow()
   local f=GV.make('Frame',UIParent,{'BasicFrameTemplateWithInset'},'GuildBankToonsFrame')
   window=f
-  f:SetFrameStrata('HIGH'); f:SetToplevel(true); f:SetClampedToScreen(true)
+  f:SetFrameStrata('DIALOG'); f:SetToplevel(true); f:SetClampedToScreen(true)
   f:SetMovable(true); f:SetResizable(true); f:EnableMouse(true); f:RegisterForDrag('LeftButton')
   if f.SetResizeBounds then f:SetResizeBounds(780,440,1600,1200)
   elseif f.SetMinResize then f:SetMinResize(780,440); f:SetMaxResize(1600,1200) end
@@ -4225,6 +4663,7 @@ function GV.buildWindow()
   f:SetScript('OnDragStop',function(self) self:StopMovingOrSizing(); GV.saveWindow() end)
   f:SetScript('OnSizeChanged',function() requestUpdate() end)
   f:SetScript('OnShow',function() requestUpdate() end)
+  f:HookScript('OnHide',function() ui.review=nil end)
   table.insert(UISpecialFrames,'GuildBankToonsFrame')
   local title=f.TitleText or label(f,'GameFontHighlight','CENTER')
   if not f.TitleText then title:SetPoint('TOP',0,-6) end
@@ -4261,6 +4700,7 @@ function GV.buildWindow()
   end
   GV.buildItemsPage(ui.pages.items)
   GV.buildRequestsPage(ui.pages.requests)
+  GV.buildSupplies(ui.pages.supplies)
   GV.buildDonationsPage(ui.pages.donations)
   GV.buildGoalsPage(ui.pages.goals)
   GV.buildSettingsPage(ui.pages.settings)
@@ -4270,6 +4710,7 @@ function GV.buildWindow()
 end
 function GV.showTab(key)
   if not ui.pages[key] then key='items' end
+  if key~='supplies' then ui.review=nil end
   db.ui.mode=key
   for i,b in ipairs(ui.tabs) do
     if b.key==key and PanelTemplates_SetTab then pcall(PanelTemplates_SetTab,window,i) end
@@ -4279,7 +4720,7 @@ function GV.showTab(key)
 end
 function GV.open(tab)
   if not window then GV.buildWindow() end
-  window:Show()
+  window:Show(); window:Raise()
   GV.showTab(tab or db.ui.mode)
 end
 function GV.toggle()
@@ -4303,6 +4744,7 @@ function GV.refresh()
   end
   local mode=db.ui.mode
   if mode=='requests' then GV.refreshRequests()
+  elseif mode=='supplies' then GV.refreshSupplies()
   elseif mode=='donations' then GV.refreshDonations()
   elseif mode=='goals' then GV.refreshGoals()
   elseif mode=='settings' then GV.refreshSettings()
@@ -4532,6 +4974,9 @@ SlashCmdList.GUILDBANKTOONS=function(input)
   local g=GV.guild()
   if command=='' then GV.toggle()
   elseif command=='sync' then GV.syncAll(); GV.askManaged(); GV.askPlan(); GV.askViews(); log('Asked the guild for the latest bank contents.',true)
+  elseif command=='supplies' then API.OpenSupplies()
+  elseif command=='work' then API.OpenWork()
+  elseif command=='inbox' or command=='short' then API.OpenWork(command)
   elseif command=='status' then GV.status()
   elseif command=='debug' then GV.debug()
   elseif command=='log' then GV.openExport('log')
@@ -4648,6 +5093,7 @@ frame:SetScript('OnEvent',function(_,event,...)
     GV.readTags(); GV.readRoster()
   elseif event=='BAG_UPDATE_DELAYED' or event=='PLAYER_MONEY' or event=='PLAYERBANKSLOTS_CHANGED' then
     rescanSoon()
+    if window and window:IsShown() and db.ui.mode=='supplies' then requestUpdate() end
   elseif event=='BANKFRAME_OPENED' then setBankOpen(true)
   elseif event=='BANKFRAME_CLOSED' then setBankOpen(false)
   elseif event=='PLAYER_INTERACTION_MANAGER_FRAME_SHOW' then

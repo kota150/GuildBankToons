@@ -8,6 +8,28 @@ Built for **WoW Forever**. It also loads on Classic Era and retail, but Forever 
 
 > **On WoW Forever, guild management stays in the game's hands.** Forever doesn't let anyone promote or demote members or set notes, and the addon doesn't try to work around that. It never changes ranks, notes or the guild info. Bank toons are set on the addon's **Guild** tab, and who counts as an officer comes from the ranks guild members already have.
 
+## Request planning and personal duties
+
+### Supplies and order review
+
+Open **Supplies** with `/gbt supplies`. Ctrl-click a bank item, or enter its link or ID and quantity in Supplies, to set a personal target for your character in this guild. Enter 0 to remove a target.
+
+Choose **Crafting**, **Hunts**, **Personal** or **Combined**. Combined adds the quantities for GuildForge's selected or linked list, all active unsent item hunts and the extra units you want to keep. It counts each bag stack once. GuildForge's selected personal withdrawals and active incoming orders also reduce the shortage. The forecast uses the last shared guild inventory. An open request can still be denied.
+
+Click a row to skip it, or **Include all** to restore skipped materials. **Review order** shows exactly what each source would supply. The daily limit is checked before submission. Changed quantities or sources require another review. **Confirm requests** posts the selected quantities for approval. Mailing remains a separate action.
+
+### Delivery inbox and stock checks
+
+Use `/gbt inbox` for active deliveries addressed to this character, including requests another member placed for you. Use `/gbt short` to see orders with missing stock or no shared inventory snapshot. Hover over an order to inspect the shortage by item and the age of the snapshot. Search by item ID or name, including items beyond the first three shown in a bundle.
+
+The forecast allocates approved requests first, then open requests from oldest to newest for each source. It includes gold and uses the latest shared figures. Search and filters leave this ordering intact. No stock moves when you inspect a forecast. If a request changes before you click, the add-on asks you to review it again.
+
+### Getting started
+
+Open **Requests → To do** or type `/gbt work` for the oldest requests you can review or are responsible for mailing. Bank characters see their own mail duties. Officers handle requests from public guild bank tabs.
+
+GuildForge orders can draw the same material from several bank characters and public tabs. The planner takes the largest available stock first, accounts for approved reservations and your own pending deliveries, then groups up to eight different items per request. Each request still follows guild approval and mail rules. If a daily limit blocks part of an order, the unplaced quantities are returned to the caller.
+
 ## Setting up
 
 1. **Pick the bank character(s).** The guild can have as many as it likes. The easiest way: the **guild master or an officer** opens the window (minimap button or `/gbt`), goes to the **Guild** tab, types the bank toon's name and presses **Add bank toon**. **Rename** gives a bank toon a name the guild sees ("Mats & Herbs"); officers can also right-click any bank or guild bank tab in the Bank tab's sidebar to name it. The list goes to every guildmate running the addon and is passed along like the bank contents, so people who log in while the guild master is offline still get it. Everyone can see the tab; only officers and the guild master can change it, up to 20 bank toons. (`/gbt bank add|remove|clear|list Name` does the same from chat.)
@@ -211,10 +233,15 @@ Other addons ([GuildForge](https://www.curseforge.com/wow/addons/guild-forge-gui
 
 | Function | What it does |
 | --- | --- |
-| `GuildBankToonsAPI.version` | `1` |
+| `GuildBankToonsAPI.version` | `4` |
+| `OpenSupplies(mode, slot)` | Opens a preview for `all`, `craft`, `hunt` or `keep`. An optional GuildForge slot selects the recipe list without switching it. |
+| `Plan(items)` | Returns ordered bundles with bank, label, items and size, plus unallocated quantities. This preview makes no reservations and does not test daily limits. |
+| `Work()` | Returns review and mail counts, tasks, delivery details, a guild stock warning count and incoming item quantities for this character. |
+| `Incoming()` | Active delivery quantities keyed by item ID, without the full request list. |
+| `OpenWork(filter)` | Opens the personal queue and clears search. Pass `inbox` for deliveries or `short` for stock warnings. |
 | `HasBank()` | `true` in a guild with at least one bank toon or shared guild bank tab |
 | `Available(itemID)` | How many are available (after approved requests), and a table of how many each bank toon or tab has |
-| `Request(items, note, mailTo)` | `items` is `{[itemID] = count}`. Asks whichever bank toons have them (one request per toon); `mailTo` makes it a craft order mailed to that crafter. Returns the request IDs, `{[itemID] = count}` the bank couldn't cover, and why nothing was made |
+| `Request(items, note, mailTo)` | `items` is `{[itemID] = count}`. Asks whichever bank toons have them (up to eight distinct items per request); `mailTo` makes it a craft order mailed to that crafter. Returns the request IDs, `{[itemID] = count}` the bank couldn't cover, and why nothing was made |
 | `Open(tab)` | Opens the window on a tab: `items`, `requests`, `donations`, `goals`, `settings` or `gm` |
 | `RegisterCallback(fn)` | Calls `fn()` whenever the bank, requests or plan change |
 

@@ -509,7 +509,7 @@ check('Goals, Ledger and Guild tabs, the export window and gold requests draw', 
 API=lambda c: c.L.globals().GuildBankToonsAPI
 bank.setbags([[2589,20],[2589,20],[2589,6],[4306,5]]); bank.fire('BAG_UPDATE_DELAYED'); bus.run(25)
 total,per=API(m1).Available(2589)
-check('other addons can see the guild bank and what it has, per bank toon', API(m1).version==1 and API(m1).HasBank() and total>0 and per['Vault Keeper']>0)
+check('other addons can see the guild bank and what it has, per bank toon', API(m1).version>=2 and API(m1).HasBank() and total>0 and per['Vault Keeper']>0)
 made,missing,why=API(m1).Request(m1.L.table_from({2589:2,4306:1}),'for bandages','Olivia Stone'); bus.run(10)
 r=latest(officer)
 check('several items go in one request, as a craft order mailed to the crafter',
@@ -537,6 +537,10 @@ check('opening the guild bank shares each tab you can see, with its gold', v and
 check('tabs your rank cannot see are not shared', vk(m1)['*vault2'] is None)
 total,per=API(m1).Available(2770)
 check('guild bank tabs count as part of the guild bank (alongside bank toons)', total==240 and per['Guild Bank - Mats']==200 and per['Coin Purse']==40)
+preview, short = API(m1).Plan(m1.L.table_from({2770: 255}))
+check('plan splits a single item across vault and toon, largest first',
+      len(preview)==2 and preview[1]['items'][2770]==200 and preview[2]['items'][2770]==40 and short[2770]==15)
+check('work queue opens for officers', officer.L.execute('GuildBankToonsAPI.OpenWork(); GuildBankToons.refreshRequests(); return GuildBankToonsAPI.Work().review>=0'))
 check('guild bank gold counts toward the guild\'s gold', GBT(m1).currentGold('*')>=1234567)
 GBT(m1).createRequest(2770,10,'ore','*vault1:Mats'); bus.run(10)
 vr=latest(officer)

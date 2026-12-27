@@ -12,6 +12,28 @@ Built for **WoW Forever**. Also works on **Classic Era** and **Retail**.
 
 ![The Bank tab: bank toons down the side, items laid out like a bag](https://raw.githubusercontent.com/kota150/GuildBankToons/main/docs/screenshots/bank.png)
 
+## Request planning and personal duties
+
+### Supplies and order review
+
+Open **Supplies** with `/gbt supplies`. Ctrl-click a bank item, or enter its link or ID and quantity in Supplies, to set a personal target for your character in this guild. Enter 0 to remove a target.
+
+Choose **Crafting**, **Hunts**, **Personal** or **Combined**. Combined adds the quantities for GuildForge's selected or linked list, all active unsent item hunts and the extra units you want to keep. It counts each bag stack once. GuildForge's selected personal withdrawals and active incoming orders also reduce the shortage. The forecast uses the last shared guild inventory. An open request can still be denied.
+
+Click a row to skip it, or **Include all** to restore skipped materials. **Review order** shows exactly what each source would supply. The daily limit is checked before submission. Changed quantities or sources require another review. **Confirm requests** posts the selected quantities for approval. Mailing remains a separate action.
+
+### Delivery inbox and stock checks
+
+Use `/gbt inbox` for active deliveries addressed to this character, including requests another member placed for you. Use `/gbt short` to see orders with missing stock or no shared inventory snapshot. Hover over an order to inspect the shortage by item and the age of the snapshot. Search by item ID or name, including items beyond the first three shown in a bundle.
+
+The forecast allocates approved requests first, then open requests from oldest to newest for each source. It includes gold and uses the latest shared figures. Search and filters leave this ordering intact. No stock moves when you inspect a forecast. If a request changes before you click, the add-on asks you to review it again.
+
+### Getting started
+
+Open **Requests → To do** or type `/gbt work` for the oldest requests you can review or are responsible for mailing. Bank characters see their own mail duties. Officers handle requests from public guild bank tabs.
+
+GuildForge orders can draw the same material from several bank characters and public tabs. The planner takes the largest available stock first, accounts for approved reservations and your own pending deliveries, then groups up to eight different items per request. Each request still follows guild approval and mail rules. If a daily limit blocks part of an order, the unplaced quantities are returned to the caller.
+
 ## See everything the guild has
 
 - **One window, every bank.** Bank toons and the public guild bank tabs down the side, items laid out like a bag with icons, quality borders and counts.
